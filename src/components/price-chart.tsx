@@ -1,11 +1,25 @@
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { dayLabel, px, utcStamp } from "@/lib/format";
 import type { ChartPoint } from "@/lib/signal";
 
-type Row = ChartPoint & { price: number };
+const tooltipStyle = {
+  background: "var(--color-surface-2)",
+  border: "1px solid var(--color-line)",
+  borderRadius: 12,
+  fontSize: 12,
+};
 
 export function PriceChart({ points }: { points: ChartPoint[] }) {
-  const data: Row[] = points.map((point) => ({ ...point, price: point.close }));
+  const data = points.map((point) => ({ ...point, price: point.close }));
   return (
     <div className="h-64 w-full min-w-0">
       <ResponsiveContainer width="100%" height="100%">
@@ -28,12 +42,7 @@ export function PriceChart({ points }: { points: ChartPoint[] }) {
             tickLine={false}
           />
           <Tooltip
-            contentStyle={{
-              background: "var(--color-surface-2)",
-              border: "1px solid var(--color-line)",
-              borderRadius: 12,
-              fontSize: 12,
-            }}
+            contentStyle={tooltipStyle}
             labelFormatter={(label) => utcStamp(Number(label))}
             formatter={(value, name) => {
               const n = typeof value === "number" ? value : Number(value);
@@ -41,14 +50,7 @@ export function PriceChart({ points }: { points: ChartPoint[] }) {
               return [px(n), label];
             }}
           />
-          <Line
-            type="monotone"
-            dataKey="price"
-            stroke="var(--color-fg)"
-            dot={false}
-            strokeWidth={1.6}
-            isAnimationActive={false}
-          />
+          <Line type="monotone" dataKey="price" stroke="var(--color-fg)" dot={false} strokeWidth={1.6} isAnimationActive={false} />
           <Line
             type="monotone"
             dataKey="ema8"
@@ -64,6 +66,56 @@ export function PriceChart({ points }: { points: ChartPoint[] }) {
             stroke="var(--color-muted)"
             dot={false}
             strokeWidth={1.6}
+            connectNulls
+            isAnimationActive={false}
+          />
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function StochChart({ points }: { points: ChartPoint[] }) {
+  return (
+    <div className="h-36 w-full min-w-0">
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={points} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+          <CartesianGrid stroke="var(--color-line)" vertical={false} />
+          <XAxis dataKey="t" hide />
+          <YAxis
+            domain={[0, 100]}
+            ticks={[0, 20, 50, 80, 100]}
+            width={40}
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <ReferenceLine y={80} stroke="var(--color-down)" strokeDasharray="4 4" />
+          <ReferenceLine y={20} stroke="var(--color-up)" strokeDasharray="4 4" />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            labelFormatter={(label) => utcStamp(Number(label))}
+            formatter={(value, name) => {
+              const n = typeof value === "number" ? value : Number(value);
+              const label = name === "stochK" ? "%K" : "%D";
+              return [Number.isFinite(n) ? n.toFixed(1) : "—", label];
+            }}
+          />
+          <Line
+            type="monotone"
+            dataKey="stochK"
+            stroke="var(--color-accent)"
+            dot={false}
+            strokeWidth={2}
+            connectNulls
+            isAnimationActive={false}
+          />
+          <Line
+            type="monotone"
+            dataKey="stochD"
+            stroke="var(--color-fg)"
+            dot={false}
+            strokeWidth={1.5}
             connectNulls
             isAnimationActive={false}
           />

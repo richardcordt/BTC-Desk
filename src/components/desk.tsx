@@ -3,14 +3,13 @@ import { RefreshCw } from "lucide-react";
 import type { MarketSnapshot } from "@/lib/market-load";
 import { unrealizedPnl, useBook, type OpenPosition } from "@/lib/book";
 import { btc, countdown, money, px, signedMoney, signedPct, utcStamp } from "@/lib/format";
-import { planTrade, readSignal, suggestedStop, type RuleId, type Side, type SignalRead } from "@/lib/signal";
-import { PriceChart } from "@/components/price-chart";
+import { planTrade, readSignal, suggestedStop, type RuleId, type Side, type SignalRead, type StochZone } from "@/lib/signal";
+import { PriceChart, StochChart } from "@/components/price-chart";
 
 const RULES: { id: RuleId; label: string; when: string }[] = [
-  { id: "buy", label: "Buy", when: "8 crosses above 21" },
-  { id: "hold-long", label: "Hold long", when: "8 stays above 21" },
-  { id: "sell", label: "Sell", when: "8 crosses below 21" },
-  { id: "hold-short", label: "Hold short", when: "8 stays below 21" },
+  { id: "buy", label: "Buy", when: "8 above 21, and Stoch RSI under 80" },
+  { id: "hold", label: "Hold", when: "Trend and Stoch RSI disagree" },
+  { id: "sell", label: "Sell", when: "8 below 21, and Stoch RSI over 20" },
 ];
 
 const panel = "rounded-2xl border border-line bg-surface p-4";
@@ -59,7 +58,8 @@ export function Desk({
     () => readSignal(market.candles, market.fetchedAt),
     [market.candles, market.fetchedAt],
   );
-  const side: Side = sideOverride ?? (signal?.bias === "Bullish" ? "long" : "short");
+  const side: Side = sideOverride ?? (signal?.rule === "sell" ? "short" : "long");
+  const callIsHold = signal?.rule === "hold" && sideOverride === null;
 
   const entry = entryText === null ? Number(market.price.toFixed(2)) : Number(entryText);
   const atr = signal?.atr ?? 0;
@@ -187,8 +187,21 @@ export function Desk({
             </p>
           </div>
           <PriceChart points={signal.chart} />
+          <div className="mt-4 border-t border-line pt-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-fg">Stoch RSI</h3>
+              <p className="flex flex-wrap items-center gap-3 text-xs text-muted">
+                <Legend swatch="bg-accent" label="%K" />
+                <Legend swatch="bg-fg" label="%D" />
+                <Legend swatch="bg-down" label="80" />
+                <Legend swatch="bg-up" label="20" />
+              </p>
+            </div>
+            <StochChart points={signal.chart} />
+          </div>
           <p className="mt-2 text-xs text-muted">
-            The call above uses closed candles only. The last point on the chart is the live candle.
+            The call uses closed candles only. The last point is the live candle. Dashed coral is overbought at 80.
+            Dashed green is oversold at 20. Settings are 14, 14, 3, 3.
           </p>
         </section>
       ) : null}
@@ -322,9 +335,14 @@ export function Desk({
             </p>
           ) : null}
 
-          <button type="button" className="mt-4 h-12 w-full rounded-xl bg-accent font-semibold text-accent-ink disabled:opacity-40" disabled={Boolean(plan.error)} onClick={logTrade}>
-            {side === "long" ? "Log long" : "Log short"}
-            {plan.stopInsideLiq && !plan.error ? " anyway" : ""}
+          <button
+            type="button"
+            className="mt-4 h-12 w-full rounded-xl bg-accent font-semibold text-accent-ink disabled:opacity-40"
+            disabled={Boolean(plan.error) || callIsHold}
+            onClick={logTrade}
+          >
+            {callIsHold ? "Hold — no new trade" : side === "long" ? "Log long" : "Log short"}
+            {!callIsHold && plan.stopInsideLiq && !plan.error ? " anyway" : ""}
           </button>
           <p className="mt-2 text-xs text-muted">
             Liquidation assumes isolated margin and 0.4% maintenance. Your venue’s number will differ.
@@ -349,7 +367,7 @@ export function Desk({
             <h3 className="text-sm font-semibold text-fg">Open</h3>
             {positions.length === 0 ? (
               <p className="text-sm text-muted">
-                Nothing open. When the signal says buy or sell, size it in the leverage panel and log the fill.
+                Nothing open. A buy or a sell needs the 8/21 EMA and Stoch RSI to agree. Hold means do not open a new trade.
               </p>
             ) : (
               positions.map((position) => {
@@ -524,37 +542,53 @@ export function Desk({
       {stale ? <p className="text-sm text-down">The last refresh failed. Figures above are the previous read.</p> : null}
 
       <footer className="pb-6 text-xs text-muted">
-        Not financial advice. Buy means the 8 EMA has closed above the 21 on the BTCUSDT 4-hour chart. Sell means it
-        has closed below. This desk does not place orders. Leverage can wipe the margin. The ledger stays in this
-        browser.
+        Not financial advice. Buy, hold, and sell use the closed 4-hour candle: the 8/21 EMA for the trend, and Stoch RSI
+        (14, 14, 3, 3) for whether that trend is a trade. This desk does not place orders. Leverage can wipe the
+        margin. The ledger stays in this browser.
       </footer>
     </main>
   );
 }
 
 function SignalCard({ signal, fetchedAt }: { signal: SignalRead; fetchedAt: number }) {
-  const bull = signal.bias === "Bullish";
+  const buy = signal.rule === "buy";
+  const sell = signal.rule === "sell";
+  const word = buy ? "Buy" : sell ? "Sell" : "Hold";
   return (
-    <section className={`${panel} border-l-4 ${bull ? "border-l-up" : "border-l-down"}`}>
-      <p className="text-xs font-medium tracking-wide text-muted">4-hour 8 / 21 EMA</p>
-      <h1 className={`mt-1 text-5xl font-semibold tracking-tight ${bull ? "text-up" : "text-down"}`}>{signal.bias}</h1>
+    <section
+      className={`${panel} border-l-4 ${buy ? "border-l-up" : sell ? "border-l-down" : "border-l-accent"}`}
+    >
+      <p className="text-xs font-medium tracking-wide text-muted">4-hour · 8/21 EMA + Stoch RSI</p>
+      <h1
+        className={`mt-1 text-5xl font-semibold tracking-tight ${buy ? "text-up" : sell ? "text-down" : "text-accent"}`}
+      >
+        {word}
+      </h1>
       <p className="mt-2 text-base text-fg">
-        The 8 EMA is {bull ? "above" : "below"} the 21 EMA
-        {signal.fresh ? ", and the cross just closed." : "."}
+        The 8 EMA is {signal.bias === "Bullish" ? "above" : "below"} the 21 EMA
+        {signal.stochZone === "overbought"
+          ? ", and Stoch RSI is overbought."
+          : signal.stochZone === "oversold"
+            ? ", and Stoch RSI is oversold."
+            : signal.stochZone === "mid"
+              ? ", and Stoch RSI is mid-range."
+              : "."}
       </p>
-      <p className="mt-3 text-lg font-semibold text-fg">{signal.actionTitle}</p>
       <p className="mt-1 text-sm text-muted">{signal.actionDetail}</p>
+      <StochRead signal={signal} />
 
-      <ul className="mt-4 grid grid-cols-2 gap-2">
+      <ul className="mt-4 grid gap-2">
         {RULES.map((rule) => {
           const active = rule.id === signal.rule;
           return (
             <li
               key={rule.id}
-              className={`min-h-11 rounded-xl border px-3 py-2 ${active ? "border-accent bg-surface-2" : "border-line"}`}
+              className={`flex min-h-11 items-center justify-between gap-3 rounded-xl border px-3 py-2 ${
+                active ? "border-accent bg-surface-2" : "border-line"
+              }`}
             >
               <p className={`text-sm font-semibold ${active ? "text-fg" : "text-muted"}`}>{rule.label}</p>
-              <p className="text-xs text-muted">{rule.when}</p>
+              <p className="text-right text-xs text-muted">{rule.when}</p>
             </li>
           );
         })}
@@ -578,6 +612,28 @@ function SignalCard({ signal, fetchedAt }: { signal: SignalRead; fetchedAt: numb
       </dl>
       <p className="mt-3 text-sm text-muted">A buy or a sell counts only when the 4-hour candle closes. A wick mid-candle is not the signal.</p>
     </section>
+  );
+}
+
+function zoneLabel(zone: StochZone | null): string {
+  if (zone === "overbought") return "Overbought";
+  if (zone === "oversold") return "Oversold";
+  if (zone === "mid") return "Mid-range";
+  return "Not ready";
+}
+
+function StochRead({ signal }: { signal: SignalRead }) {
+  const zoneClass =
+    signal.stochZone === "overbought" ? "text-down" : signal.stochZone === "oversold" ? "text-up" : "text-fg";
+  const k = signal.stochK == null ? "—" : signal.stochK.toFixed(1);
+  const d = signal.stochD == null ? "—" : signal.stochD.toFixed(1);
+  return (
+    <div className="mt-4 rounded-xl border border-line bg-bg px-3 py-3">
+      <p className="text-xs font-medium tracking-wide text-muted">Stoch RSI · 14 / 14 / 3 / 3</p>
+      <p className="mt-1 font-mono text-sm tabular-nums text-fg">
+        %K {k} · %D {d} · <span className={zoneClass}>{zoneLabel(signal.stochZone)}</span>
+      </p>
+    </div>
   );
 }
 

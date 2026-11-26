@@ -12983,4 +12983,4 @@ var LineChart = function generateCategoricalChart(_ref6) {
 	formatAxisMap
 });
 //#endregion
-export { CartesianGrid as a, Line as i, YAxis as n, ResponsiveContainer as o, XAxis as r, Tooltip as s, LineChart as t };
+export { CartesianGrid as a, Tooltip as c, Line as i, YAxis as n, ReferenceLine as o, XAxis as r, ResponsiveContainer as s, LineChart as t };
