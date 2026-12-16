@@ -159,6 +159,36 @@ export function stochRsiSeries(
   return { k, d };
 }
 
+export function latestStochCross(closes: number[]): {
+  dir: "up" | "down";
+  fresh: boolean;
+  barsAgo: number | null;
+  k: number;
+  d: number;
+} | null {
+  if (closes.length < 40) return null;
+  const { k, d } = stochRsiSeries(closes);
+  let last = closes.length - 1;
+  while (last > 0 && (k[last] == null || d[last] == null)) last -= 1;
+  if (k[last] == null || d[last] == null) return null;
+  let barsAgo = 0;
+  for (let i = last; i > 0; i--) {
+    const currK = k[i];
+    const currD = d[i];
+    const prevK = k[i - 1];
+    const prevD = d[i - 1];
+    if (currK == null || currD == null || prevK == null || prevD == null) break;
+    const up = prevK <= prevD && currK > currD;
+    const down = prevK >= prevD && currK < currD;
+    if (up || down) {
+      return { dir: up ? "up" : "down", fresh: i === last, barsAgo, k: k[last] as number, d: d[last] as number };
+    }
+    barsAgo += 1;
+  }
+  const above = (k[last] as number) >= (d[last] as number);
+  return { dir: above ? "up" : "down", fresh: false, barsAgo: null, k: k[last] as number, d: d[last] as number };
+}
+
 export function stochZone(k: number): StochZone {
   if (k >= STOCH_OVERBOUGHT) return "overbought";
   if (k <= STOCH_OVERSOLD) return "oversold";

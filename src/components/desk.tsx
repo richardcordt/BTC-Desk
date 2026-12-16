@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import type { MarketSnapshot } from "@/lib/market-load";
+import type { MarketSnapshot, StochFrame } from "@/lib/market-load";
 import { unrealizedPnl, useBook, type OpenPosition } from "@/lib/book";
 import { btc, countdown, money, px, signedMoney, signedPct, utcStamp } from "@/lib/format";
 import { planTrade, readSignal, suggestedStop, type RuleId, type Side, type SignalRead, type StochZone } from "@/lib/signal";
@@ -175,6 +175,8 @@ export function Desk({
           <p className="mt-2 text-muted">The price is in, but there are not enough 4-hour bars to read the averages yet.</p>
         </section>
       )}
+
+      <StochCrosses frames={market.frames} />
 
       {signal ? (
         <section className={panel}>
@@ -547,6 +549,54 @@ export function Desk({
         margin. The ledger stays in this browser.
       </footer>
     </main>
+  );
+}
+
+function crossLabel(frame: StochFrame): string {
+  if (frame.dir == null) return "Not ready";
+  const way = frame.dir === "up" ? "up" : "down";
+  if (frame.fresh) return `Crossed ${way} · this bar`;
+  if (frame.barsAgo == null) return frame.dir === "up" ? "Still above %D" : "Still below %D";
+  const bars = frame.barsAgo === 1 ? "1 bar ago" : `${frame.barsAgo} bars ago`;
+  return `Crossed ${way} · ${bars}`;
+}
+
+function StochCrosses({ frames }: { frames: StochFrame[] }) {
+  const rows = frames.length
+    ? frames
+    : ["15m", "45m", "1h", "2h", "3h", "4h"].map((label) => ({
+        label,
+        dir: null,
+        fresh: false,
+        barsAgo: null,
+        k: null,
+        d: null,
+      }));
+  return (
+    <section className={panel}>
+      <h2 className="text-sm font-semibold text-fg">Stoch RSI crosses</h2>
+      <p className="mt-1 text-xs text-muted">
+        %K through %D on the last closed bar. 45m is three 15m bars. 3h is three 1h bars. A cross counts only after
+        that bar closes.
+      </p>
+      <ul className="mt-3 grid gap-2 md:grid-cols-2">
+        {rows.map((frame) => {
+          const up = frame.dir === "up";
+          const down = frame.dir === "down";
+          return (
+            <li
+              key={frame.label}
+              className="flex min-h-12 items-center justify-between gap-3 rounded-xl border border-line px-3 py-2"
+            >
+              <span className="font-mono text-sm text-fg">{frame.label}</span>
+              <span className={`text-right text-sm font-semibold ${up ? "text-up" : down ? "text-down" : "text-muted"}`}>
+                {crossLabel(frame)}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

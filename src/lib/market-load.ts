@@ -1,4 +1,13 @@
-import type { Candle } from "./signal";
+import { latestStochCross, type Candle } from "./signal";
+
+export type StochFrame = {
+  label: string;
+  dir: "up" | "down" | null;
+  fresh: boolean;
+  barsAgo: number | null;
+  k: number | null;
+  d: number | null;
+};
 
 export type MarketSnapshot = {
   source: string;
@@ -9,6 +18,7 @@ export type MarketSnapshot = {
   low24: number;
   candles: Candle[];
   fetchedAt: number;
+  frames: StochFrame[];
 };
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -57,6 +67,104 @@ function changeFromCandles(candles: Candle[], price: number, now: number): { cha
   return { changePct: ref ? ((price - ref) / ref) * 100 : 0, high24, low24 };
 }
 
+function parseKlines(raw: unknown): Candle[] {
+  if (!Array.isArray(raw)) return [];
+  const candles: Candle[] = [];
+  for (const row of raw) {
+    const k = row as [number, string, string, string, string];
+    const candle = { t: Number(k[0]), o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]) };
+    if (![candle.o, candle.h, candle.l, candle.c, candle.t].every(Number.isFinite) || !(candle.c > 0)) continue;
+    candles.push(candle);
+  }
+  candles.sort((a, b) => a.t - b.t);
+  const out: Candle[] = [];
+  for (const candle of candles) {
+    if (out.length && out[out.length - 1].t === candle.t) out[out.length - 1] = candle;
+    else out.push(candle);
+  }
+  return out;
+}
+
+async function klines(interval: string, limit: number): Promise<Candle[]> {
+  const urls = [
+    `https://api.binance.us/api/v3/klines?symbol=BTCUSDT&interval=${interval}&limit=${limit}`,
+    `https://api.mexc.com/api/v3/klines?symbol=BTCUSDT&interval=${interval}&limit=${limit}`,
+  ];
+  for (const url of urls) {
+    try {
+      const candles = parseKlines(await getJson(url));
+      if (candles.length >= 40) return candles;
+    } catch {
+      continue;
+    }
+  }
+  return [];
+}
+
+function closedBars(candles: Candle[], barMs: number, now: number): Candle[] {
+  return candles.filter((candle) => candle.t + barMs <= now);
+}
+
+/** Build a higher timeframe from a smaller one. Drops any bucket that is still open or missing a bar. */
+function aggregate(candles: Candle[], sourceMs: number, bucketMs: number, now: number): Candle[] {
+  const need = bucketMs / sourceMs;
+  const buckets = new Map<number, Candle & { n: number }>();
+  for (const candle of closedBars(candles, sourceMs, now)) {
+    const key = Math.floor(candle.t / bucketMs) * bucketMs;
+    const hit = buckets.get(key);
+    if (!hit) {
+      buckets.set(key, { t: key, o: candle.o, h: candle.h, l: candle.l, c: candle.c, n: 1 });
+      continue;
+    }
+    hit.h = Math.max(hit.h, candle.h);
+    hit.l = Math.min(hit.l, candle.l);
+    hit.c = candle.c;
+    hit.n += 1;
+  }
+  return [...buckets.values()]
+    .filter((bar) => bar.n === need && bar.t + bucketMs <= now)
+    .map(({ n: _n, ...bar }) => bar)
+    .sort((a, b) => a.t - b.t);
+}
+
+function frameFrom(label: string, candles: Candle[]): StochFrame {
+  const cross = latestStochCross(candles.map((candle) => candle.c));
+  return {
+    label,
+    dir: cross?.dir ?? null,
+    fresh: cross?.fresh ?? false,
+    barsAgo: cross?.barsAgo ?? null,
+    k: cross?.k ?? null,
+    d: cross?.d ?? null,
+  };
+}
+
+const MIN = 60 * 1000;
+
+async function loadStochFrames(fourHour: Candle[], now: number): Promise<StochFrame[]> {
+  const [m15, h1, h2] = await Promise.all([klines("15m", 200), klines("1h", 210), klines("2h", 120)]);
+  return [
+    frameFrom("15m", closedBars(m15, 15 * MIN, now)),
+    frameFrom("45m", aggregate(m15, 15 * MIN, 45 * MIN, now)),
+    frameFrom("1h", closedBars(h1, 60 * MIN, now)),
+    frameFrom("2h", closedBars(h2, 2 * 60 * MIN, now)),
+    frameFrom("3h", aggregate(h1, 60 * MIN, 3 * 60 * MIN, now)),
+    frameFrom("4h", closedBars(fourHour, 4 * 60 * MIN, now)),
+  ];
+}
+
+function blankFrames(): StochFrame[] {
+  return ["15m", "45m", "1h", "2h", "3h", "4h"].map((label) => ({
+    label,
+    dir: null,
+    fresh: false,
+    barsAgo: null,
+    k: null,
+    d: null,
+  }));
+}
+type Quote = Omit<MarketSnapshot, "frames">;
+
 function binanceCandles(raw: unknown): Candle[] {
   if (!Array.isArray(raw)) throw new Error("Unexpected candle payload");
   return clean(
@@ -67,7 +175,7 @@ function binanceCandles(raw: unknown): Candle[] {
   );
 }
 
-async function fromBinanceUs(now: number): Promise<MarketSnapshot> {
+async function fromBinanceUs(now: number): Promise<Quote> {
   const [klines, ticker] = await Promise.all([
     getJson("https://api.binance.us/api/v3/klines?symbol=BTCUSDT&interval=4h&limit=300"),
     getJson("https://api.binance.us/api/v3/ticker/24hr?symbol=BTCUSDT"),
@@ -92,7 +200,7 @@ async function fromBinanceUs(now: number): Promise<MarketSnapshot> {
   };
 }
 
-async function fromMexc(now: number): Promise<MarketSnapshot> {
+async function fromMexc(now: number): Promise<Quote> {
   const [klines, ticker] = await Promise.all([
     getJson("https://api.mexc.com/api/v3/klines?symbol=BTCUSDT&interval=4h&limit=300"),
     getJson("https://api.mexc.com/api/v3/ticker/24hr?symbol=BTCUSDT"),
@@ -116,7 +224,7 @@ async function fromMexc(now: number): Promise<MarketSnapshot> {
   };
 }
 
-async function fromOkx(now: number): Promise<MarketSnapshot> {
+async function fromOkx(now: number): Promise<Quote> {
   const [candleBody, tickerBody] = await Promise.all([
     getJson("https://www.okx.com/api/v5/market/candles?instId=BTC-USDT&bar=4H&limit=300"),
     getJson("https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT"),
@@ -150,7 +258,7 @@ async function fromOkx(now: number): Promise<MarketSnapshot> {
   };
 }
 
-async function fromKraken(now: number): Promise<MarketSnapshot> {
+async function fromKraken(now: number): Promise<Quote> {
   const body = await getJson("https://api.kraken.com/0/public/OHLC?pair=XBTUSDT&interval=240");
   const result = (body as { result?: Record<string, unknown> }).result;
   const series = result && Object.values(result).find((value) => Array.isArray(value));
@@ -182,7 +290,13 @@ export async function loadMarket(): Promise<MarketSnapshot> {
     try {
       const snap = await source(now);
       if (!(snap.price > 0) || !Number.isFinite(snap.changePct)) throw new Error("Bad price");
-      return snap;
+      let frames = blankFrames();
+      try {
+        frames = await loadStochFrames(snap.candles, now);
+      } catch {
+        frames = blankFrames();
+      }
+      return { ...snap, frames };
     } catch {
       continue;
     }

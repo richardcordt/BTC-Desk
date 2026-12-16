@@ -7,9 +7,9 @@
       "status": 200,
       "title": "BTC Desk",
       "hasCanvas": false,
-      "bodyTextLen": 2130,
-      "bodyTextHash": "46ef3d197ef4f0adf94d3f1c8a76a24de44d3aa69649aff9b563052047f0d03a",
-      "bodyTextPrefix": "BTC Desk BTCUSDT 4H $60,855.88 +3.44% today 24h $57,300.39 – $61",
+      "bodyTextLen": 2453,
+      "bodyTextHash": "663791ac058871354c61ef2d864939554fc11d3c51d281475e7161bb62d9dfb1",
+      "bodyTextPrefix": "BTC Desk BTCUSDT 4H $43,994.05 -3.30% today 24h $43,409.04 – $46",
       "horizontalOverflow": false,
       "consoleErrors": [],
       "pageErrors": [],
@@ -21,9 +21,9 @@
       "status": 200,
       "title": "BTC Desk",
       "hasCanvas": false,
-      "bodyTextLen": 2194,
-      "bodyTextHash": "6ec8784d842a4b4987af9f40679d627f237e2d04011363a6ea57815dde090671",
-      "bodyTextPrefix": "BTC Desk BTCUSDT 4H $60,855.88 +3.44% today 24h $57,300.39 – $61",
+      "bodyTextLen": 2346,
+      "bodyTextHash": "d5c362586a594668e5994fb8e6e1e0d5073942f38de5e13463befefab7700218",
+      "bodyTextPrefix": "BTC Desk BTCUSDT 4H $43,994.05 -3.30% today 24h $43,409.04 – $46",
       "horizontalOverflow": false,
       "consoleErrors": [],
       "pageErrors": [],
@@ -34,10 +34,5 @@
     "BRAND NOTE: no custom public/og.jpg — the platform will serve the og.grok.me placeholder. Custom cards are the default for games of every kind (DOM board/word games included), whimsical apps, creative tools, and brand-forward pages — only plain utilities (converters, CRUD trackers, admin dashboards) keep the placeholder. If this app is not a plain utility, finish the brand-asset pass per /workspace/.grok/skills/og/SKILL.md."
   ],
   "authWarnings": [],
-  "verdictFile": "/workspace/screenshots/app-builder-built.json",
-  "divergesFromBaseline": true,
-  "baselineReasons": [
-    "desktop: body text replaced (similar length, page start changed)",
-    "mobile: body text replaced (similar length, page start changed)"
-  ]
+  "verdictFile": "/workspace/screenshots/app-builder-built.json"
 }
