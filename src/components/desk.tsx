@@ -3,8 +3,8 @@ import { RefreshCw } from "lucide-react";
 import type { MarketSnapshot, StochFrame } from "@/lib/market-load";
 import { unrealizedPnl, useBook, type OpenPosition } from "@/lib/book";
 import { btc, countdown, money, px, signedMoney, signedPct, utcStamp } from "@/lib/format";
-import { planTrade, readSignal, suggestedStop, type RuleId, type Side, type SignalRead, type StochZone } from "@/lib/signal";
-import { PriceChart, StochChart } from "@/components/price-chart";
+import { planTrade, readSignal, suggestedStop, type NextLean, type RuleId, type Side, type SignalRead, type StochZone, type ToolLean } from "@/lib/signal";
+import { MacdChart, PriceChart, StochChart } from "@/components/price-chart";
 
 const RULES: { id: RuleId; label: string; when: string }[] = [
   { id: "buy", label: "Buy", when: "8 above 21, and Stoch RSI under 80" },
@@ -176,6 +176,8 @@ export function Desk({
         </section>
       )}
 
+      {signal?.scan ? <NextMove scan={signal.scan} /> : null}
+
       <StochCrosses frames={market.frames} />
 
       {signal ? (
@@ -201,9 +203,21 @@ export function Desk({
             </div>
             <StochChart points={signal.chart} />
           </div>
+          <div className="mt-4 border-t border-line pt-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-fg">MACD</h3>
+              <p className="flex flex-wrap items-center gap-3 text-xs text-muted">
+                <Legend swatch="bg-accent" label="MACD" />
+                <Legend swatch="bg-fg" label="Signal" />
+                <Legend swatch="bg-up" label="Hist +" />
+                <Legend swatch="bg-down" label="Hist −" />
+              </p>
+            </div>
+            <MacdChart points={signal.chart} />
+          </div>
           <p className="mt-2 text-xs text-muted">
             The call uses closed candles only. The last point is the live candle. Dashed coral is overbought at 80.
-            Dashed green is oversold at 20. Settings are 14, 14, 3, 3.
+            Dashed green is oversold at 20. Stoch RSI is 14, 14, 3, 3. MACD is 12, 26, 9.
           </p>
         </section>
       ) : null}
@@ -545,10 +559,47 @@ export function Desk({
 
       <footer className="pb-6 text-xs text-muted">
         Not financial advice. Buy, hold, and sell use the closed 4-hour candle: the 8/21 EMA for the trend, and Stoch RSI
-        (14, 14, 3, 3) for whether that trend is a trade. This desk does not place orders. Leverage can wipe the
-        margin. The ledger stays in this browser.
+        (14, 14, 3, 3) for whether that trend is a trade. The next-move lean also reads MACD (12, 26, 9) on the last 12
+        closes. This desk does not place orders. Leverage can wipe the margin. The ledger stays in this browser.
       </footer>
     </main>
+  );
+}
+
+function leanClass(lean: NextLean | ToolLean): string {
+  if (lean === "up") return "text-up";
+  if (lean === "down") return "text-down";
+  return "text-accent";
+}
+
+function leanWord(lean: NextLean | ToolLean): string {
+  if (lean === "up") return "Up";
+  if (lean === "down") return "Down";
+  return lean === "flat" ? "Flat" : "Unclear";
+}
+
+function NextMove({ scan }: { scan: NonNullable<SignalRead["scan"]> }) {
+  return (
+    <section className={`${panel} border-l-4 ${scan.lean === "up" ? "border-l-up" : scan.lean === "down" ? "border-l-down" : "border-l-accent"}`}>
+      <p className="text-xs font-medium tracking-wide text-muted">Next move · last 12 closed 4-hour candles</p>
+      <h2 className={`mt-1 text-4xl font-semibold tracking-tight ${leanClass(scan.lean)}`}>{leanWord(scan.lean)}</h2>
+      <p className="mt-2 text-sm text-muted">{scan.detail}</p>
+      <p className="mt-2 font-mono text-xs tabular-nums text-muted">
+        {scan.higherCloses} of the last 11 closes were higher · {signedPct(scan.changePct)} across the 12 bars · MACD{" "}
+        {scan.macd.toFixed(0)} · signal {scan.macdSignal.toFixed(0)} · hist {scan.hist.toFixed(0)}
+      </p>
+      <ul className="mt-3 grid gap-2">
+        {scan.votes.map((vote) => (
+          <li key={vote.tool} className="flex min-h-12 items-start justify-between gap-3 rounded-xl border border-line px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-fg">{vote.tool}</p>
+              <p className="text-xs text-muted">{vote.note}</p>
+            </div>
+            <span className={`shrink-0 text-sm font-semibold ${leanClass(vote.lean)}`}>{leanWord(vote.lean)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -614,6 +665,17 @@ function SignalCard({ signal, fetchedAt }: { signal: SignalRead; fetchedAt: numb
       >
         {word}
       </h1>
+      {signal.scan ? (
+        <p className="mt-3 text-base text-fg">
+          Next 4h, last 12 candles:{" "}
+          <span className={`font-semibold ${leanClass(signal.scan.lean)}`}>{leanWord(signal.scan.lean)}</span>
+          <span className="text-muted">
+            {" "}
+            · 8/21 {leanWord(signal.scan.votes[0]?.lean ?? "flat")} · Stoch {leanWord(signal.scan.votes[1]?.lean ?? "flat")} ·
+            MACD {leanWord(signal.scan.votes[2]?.lean ?? "flat")}
+          </span>
+        </p>
+      ) : null}
       <p className="mt-2 text-base text-fg">
         The 8 EMA is {signal.bias === "Bullish" ? "above" : "below"} the 21 EMA
         {signal.stochZone === "overbought"

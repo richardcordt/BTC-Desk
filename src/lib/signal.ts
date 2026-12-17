@@ -21,6 +21,9 @@ export type ChartPoint = {
   ema21: number | null;
   stochK: number | null;
   stochD: number | null;
+  macd: number | null;
+  macdSignal: number | null;
+  macdHist: number | null;
 };
 
 export type StochZone = "overbought" | "oversold" | "mid";
@@ -48,6 +51,27 @@ export type SignalRead = {
   stochK: number | null;
   stochD: number | null;
   stochZone: StochZone | null;
+  scan: TwelveScan | null;
+};
+
+export type ToolLean = "up" | "down" | "flat";
+export type NextLean = "up" | "down" | "unclear";
+
+export type ScanVote = {
+  tool: string;
+  lean: ToolLean;
+  note: string;
+};
+
+export type TwelveScan = {
+  lean: NextLean;
+  votes: ScanVote[];
+  detail: string;
+  higherCloses: number;
+  changePct: number;
+  macd: number;
+  macdSignal: number;
+  hist: number;
 };
 
 export type TradePlan = {
@@ -157,6 +181,178 @@ export function stochRsiSeries(
   const k = smaNullable(raw, kSmooth);
   const d = smaNullable(k, dSmooth);
   return { k, d };
+}
+
+/** Standard MACD: 12 EMA minus 26 EMA, 9 EMA signal, histogram = MACD − signal. */
+export function macdSeries(
+  values: number[],
+  fast = 12,
+  slow = 26,
+  signalPeriod = 9,
+): { macd: Array<number | null>; signal: Array<number | null>; hist: Array<number | null> } {
+  const emaFast = emaSeries(values, fast);
+  const emaSlow = emaSeries(values, slow);
+  const macd: Array<number | null> = values.map((_, index) => {
+    const fastValue = emaFast[index];
+    const slowValue = emaSlow[index];
+    if (fastValue == null || slowValue == null) return null;
+    return fastValue - slowValue;
+  });
+  const signal: Array<number | null> = new Array(values.length).fill(null);
+  const hist: Array<number | null> = new Array(values.length).fill(null);
+  const first = macd.findIndex((value) => value != null);
+  if (first >= 0) {
+    const tail = macd.slice(first).map((value) => value as number);
+    const signalTail = emaSeries(tail, signalPeriod);
+    for (let i = 0; i < signalTail.length; i++) {
+      const signalValue = signalTail[i];
+      signal[first + i] = signalValue;
+      const macdValue = macd[first + i];
+      if (signalValue != null && macdValue != null) hist[first + i] = macdValue - signalValue;
+    }
+  }
+  return { macd, signal, hist };
+}
+
+function signedStep(now: number, then: number): ToolLean {
+  if (now > then) return "up";
+  if (now < then) return "down";
+  return "flat";
+}
+
+function voteScore(lean: ToolLean): number {
+  if (lean === "up") return 1;
+  if (lean === "down") return -1;
+  return 0;
+}
+
+/** Direction lean from the last 12 closed bars. Needs the 8/21, Stoch RSI, and MACD to already be calculated. */
+export function scanLastTwelve(input: {
+  closes: number[];
+  ema8: Array<number | null>;
+  ema21: Array<number | null>;
+  k: Array<number | null>;
+  d: Array<number | null>;
+  macd: Array<number | null>;
+  macdSignal: Array<number | null>;
+  hist: Array<number | null>;
+}): TwelveScan | null {
+  const last = input.closes.length - 1;
+  const start = last - 11;
+  if (start < 1) return null;
+  const ema8 = input.ema8[last];
+  const ema21 = input.ema21[last];
+  const ema8Then = input.ema8[start];
+  const kNow = input.k[last];
+  const dNow = input.d[last];
+  const kThen = input.k[start];
+  const macdNow = input.macd[last];
+  const signalNow = input.macdSignal[last];
+  const histNow = input.hist[last];
+  const histThen = input.hist[start];
+  if (
+    ema8 == null ||
+    ema21 == null ||
+    ema8Then == null ||
+    kNow == null ||
+    dNow == null ||
+    kThen == null ||
+    macdNow == null ||
+    signalNow == null ||
+    histNow == null ||
+    histThen == null
+  ) {
+    return null;
+  }
+
+  const maPos: ToolLean = ema8 > ema21 ? "up" : "down";
+  const maSlope = signedStep(ema8, ema8Then);
+  const maLean: ToolLean = maPos === maSlope || maSlope === "flat" ? maPos : "flat";
+  const maNote =
+    maLean === "flat"
+      ? `8 is ${maPos === "up" ? "above" : "below"} the 21, but the 8 is ${maSlope === "up" ? "rising" : "falling"}`
+      : `8 is ${ema8 > ema21 ? "above" : "below"} the 21 and ${maSlope === "down" ? "falling" : "rising"}`;
+
+  let stochCross: ToolLean = "flat";
+  for (let i = start + 1; i <= last; i++) {
+    const currK = input.k[i];
+    const currD = input.d[i];
+    const prevK = input.k[i - 1];
+    const prevD = input.d[i - 1];
+    if (currK == null || currD == null || prevK == null || prevD == null) continue;
+    if (prevK <= prevD && currK > currD) stochCross = "up";
+    else if (prevK >= prevD && currK < currD) stochCross = "down";
+  }
+  const kSlope = signedStep(kNow, kThen);
+  const zone = stochZone(kNow);
+  let stochLean: ToolLean = stochCross === "flat" ? kSlope : stochCross;
+  if (zone === "overbought" && stochLean === "up") stochLean = "flat";
+  if (zone === "oversold" && stochLean === "down") stochLean = "flat";
+  const stochNote =
+    stochLean === "flat" && zone === "overbought"
+      ? `%K ${kNow.toFixed(0)} is overbought, so it does not vote up`
+      : stochLean === "flat" && zone === "oversold"
+        ? `%K ${kNow.toFixed(0)} is oversold, so it does not vote down`
+        : stochCross !== "flat"
+          ? `%K crossed ${stochCross} inside these 12 bars and is ${kNow.toFixed(0)}`
+          : `%K ${kSlope === "down" ? "fell" : "rose"} to ${kNow.toFixed(0)} across these 12 bars`;
+
+  let risingSteps = 0;
+  let fallingSteps = 0;
+  let macdCross: ToolLean = "flat";
+  for (let i = start + 1; i <= last; i++) {
+    const bar = input.hist[i];
+    const prev = input.hist[i - 1];
+    if (bar != null && prev != null) {
+      if (bar > prev) risingSteps += 1;
+      else if (bar < prev) fallingSteps += 1;
+    }
+    const macd = input.macd[i];
+    const signal = input.macdSignal[i];
+    const prevMacd = input.macd[i - 1];
+    const prevSignal = input.macdSignal[i - 1];
+    if (macd == null || signal == null || prevMacd == null || prevSignal == null) continue;
+    if (prevMacd <= prevSignal && macd > signal) macdCross = "up";
+    else if (prevMacd >= prevSignal && macd < signal) macdCross = "down";
+  }
+  const histSlope: ToolLean = risingSteps === fallingSteps ? signedStep(histNow, histThen) : risingSteps > fallingSteps ? "up" : "down";
+  const histSign: ToolLean = histNow > 0 ? "up" : histNow < 0 ? "down" : "flat";
+  const macdLean: ToolLean = macdCross !== "flat" ? macdCross : histSign === histSlope || histSlope === "flat" ? histSign : "flat";
+  const macdNote =
+    macdCross !== "flat"
+      ? `MACD crossed ${macdCross} the signal. Histogram is ${histNow >= 0 ? "above" : "below"} zero`
+      : `Histogram is ${histNow >= 0 ? "above" : "below"} zero and ${histSlope === "down" ? "fading" : "building"}`;
+
+  const votes: ScanVote[] = [
+    { tool: "8 / 21", lean: maLean, note: maNote },
+    { tool: "Stoch RSI", lean: stochLean, note: stochNote },
+    { tool: "MACD", lean: macdLean, note: macdNote },
+  ];
+  const score = votes.reduce((sum, vote) => sum + voteScore(vote.lean), 0);
+  const lean: NextLean = score >= 2 ? "up" : score <= -2 ? "down" : "unclear";
+  let higherCloses = 0;
+  for (let i = start + 1; i <= last; i++) {
+    if (input.closes[i] > input.closes[i - 1]) higherCloses += 1;
+  }
+  const changePct = ((input.closes[last] - input.closes[start]) / input.closes[start]) * 100;
+  const against = votes.filter((vote) => vote.lean !== lean && lean !== "unclear").map((vote) => vote.tool);
+  const detail =
+    lean === "unclear"
+      ? "The 8/21, Stoch RSI, and MACD do not agree on the last 12 closed 4-hour candles, so there is no clear next move."
+      : against.length
+        ? `Two of the three point ${lean}. ${against.join(" and ")} does not. That is the lean for the next 4-hour push, not a guarantee.`
+        : `The 8/21, Stoch RSI, and MACD all point ${lean} on the last 12 closed 4-hour candles. That is the lean for the next push, not a guarantee.`;
+
+  return {
+    lean,
+    votes,
+    detail,
+    higherCloses,
+    changePct,
+    macd: macdNow,
+    macdSignal: signalNow,
+    hist: histNow,
+  };
 }
 
 export function latestStochCross(closes: number[]): {
@@ -390,6 +586,8 @@ export function readSignal(candles: Candle[], now: number): SignalRead | null {
   const chart21 = emaSeries(allCloses, 21);
   const closedStoch = stochRsiSeries(closedCloses);
   const liveStoch = stochRsiSeries(allCloses);
+  const closedMacd = macdSeries(closedCloses);
+  const liveMacd = macdSeries(allCloses);
   const stochK = closedStoch.k[last] ?? null;
   const stochD = closedStoch.d[last] ?? null;
   const prevK = last > 0 ? closedStoch.k[last - 1] : null;
@@ -398,6 +596,16 @@ export function readSignal(candles: Candle[], now: number): SignalRead | null {
   const kCrossUp = stochK != null && stochD != null && prevK != null && prevD != null && prevK <= prevD && stochK > stochD;
   const kCrossDown = stochK != null && stochD != null && prevK != null && prevD != null && prevK >= prevD && stochK < stochD;
   const call = decideCall({ bias, fresh, since, zone, kCrossUp, kCrossDown, k: stochK });
+  const scan = scanLastTwelve({
+    closes: closedCloses,
+    ema8: e8,
+    ema21: e21,
+    k: closedStoch.k,
+    d: closedStoch.d,
+    macd: closedMacd.macd,
+    macdSignal: closedMacd.signal,
+    hist: closedMacd.hist,
+  });
   const chart: ChartPoint[] = series.slice(-90).map((candle, index, arr) => {
     const sourceIndex = series.length - arr.length + index;
     return {
@@ -407,6 +615,9 @@ export function readSignal(candles: Candle[], now: number): SignalRead | null {
       ema21: chart21[sourceIndex],
       stochK: liveStoch.k[sourceIndex],
       stochD: liveStoch.d[sourceIndex],
+      macd: liveMacd.macd[sourceIndex],
+      macdSignal: liveMacd.signal[sourceIndex],
+      macdHist: liveMacd.hist[sourceIndex],
     };
   });
 
@@ -431,6 +642,7 @@ export function readSignal(candles: Candle[], now: number): SignalRead | null {
     stochK,
     stochD,
     stochZone: zone,
+    scan,
   };
 }
 

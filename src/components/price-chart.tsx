@@ -1,5 +1,8 @@
 import {
+  Bar,
   CartesianGrid,
+  Cell,
+  ComposedChart,
   Line,
   LineChart,
   ReferenceLine,
@@ -120,6 +123,51 @@ export function StochChart({ points }: { points: ChartPoint[] }) {
             isAnimationActive={false}
           />
         </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+export function MacdChart({ points }: { points: ChartPoint[] }) {
+  return (
+    <div className="h-36 w-full min-w-0">
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={points} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+          <CartesianGrid stroke="var(--color-line)" vertical={false} />
+          <XAxis dataKey="t" hide />
+          <YAxis
+            width={44}
+            tick={{ fill: "var(--color-muted)", fontSize: 11 }}
+            axisLine={false}
+            tickLine={false}
+            tickFormatter={(value: number) => (Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(1)}k` : `${Math.round(value)}`)}
+          />
+          <ReferenceLine y={0} stroke="var(--color-muted)" strokeDasharray="4 4" />
+          <Tooltip
+            contentStyle={tooltipStyle}
+            labelFormatter={(label) => utcStamp(Number(label))}
+            formatter={(value, name) => {
+              const n = typeof value === "number" ? value : Number(value);
+              const label = name === "macd" ? "MACD" : name === "macdSignal" ? "Signal" : "Histogram";
+              return [Number.isFinite(n) ? n.toFixed(1) : "—", label];
+            }}
+          />
+          <Bar dataKey="macdHist" isAnimationActive={false} barSize={4}>
+            {points.map((point) => (
+              <Cell key={point.t} fill={(point.macdHist ?? 0) >= 0 ? "var(--color-up)" : "var(--color-down)"} />
+            ))}
+          </Bar>
+          <Line type="monotone" dataKey="macd" stroke="var(--color-accent)" dot={false} strokeWidth={2} connectNulls isAnimationActive={false} />
+          <Line
+            type="monotone"
+            dataKey="macdSignal"
+            stroke="var(--color-fg)"
+            dot={false}
+            strokeWidth={1.5}
+            connectNulls
+            isAnimationActive={false}
+          />
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );
